@@ -15,7 +15,7 @@ const manual = {
 const mockGemini = async (page: Page, response = { status: 200, json: {} as object }) => {
   const requests: Request[] = [];
   await page.route(/^https?:\/\/(?!localhost)/, async (route) => {
-    if (!route.request().url().includes('generativelanguage.googleapis.com')) return route.abort();
+    if (new URL(route.request().url()).hostname !== 'generativelanguage.googleapis.com') return route.abort();
     requests.push(route.request());
     await route.fulfill(response);
   });
