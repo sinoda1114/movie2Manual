@@ -15,11 +15,16 @@ Claude Code / Codex / Cursor 共通の入口です。運用ルールの詳細は
 - 検証は AI 自身が実行して PASS / FAIL を示す。ユーザーをテスターにしない。
 - lockfile をコミットし、依存は lockfile どおりに入れる（`npm ci` / `pnpm install --frozen-lockfile` / `uv sync --frozen` 等）。秘密情報をログ・出力・コミットに出さない。
 
-## このプロジェクト固有の値（TODO: 埋める）
+## このプロジェクト固有の値
 
 | 項目 | 値 |
 |---|---|
-| 目的 | |
-| 技術スタック | |
-| デプロイ先 / 本番 URL | |
-| タスク管理（Project 板） | |
+| 目的 | 画面収録の動画から操作マニュアルを作り、Word で出力する |
+| 技術スタック | React + TypeScript + Vite + Tailwind CSS v3、Vitest、Playwright |
+| デプロイ先 / 本番 URL | なし（2026-12 に Vercel のプロジェクトを削除） |
+| タスク管理（Project 板） | GitHub Issue |
+
+## API キーの扱い
+
+- Gemini の API キーは利用者が画面で入力する。ビルド時の環境変数や `define` でブラウザ用のコードに入れない（E2E で検査している）。
+- テストでは本物の Gemini に接続しない。

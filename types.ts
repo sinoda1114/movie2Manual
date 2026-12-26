@@ -1,9 +1,9 @@
 import React from 'react';
 
 export interface FrameData {
-  time: number;
   dataUrl: string; // Base64 image
-  index: number;
+  width: number;
+  height: number;
 }
 
 export interface ManualStep {

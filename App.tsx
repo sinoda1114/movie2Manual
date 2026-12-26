@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
 import { AppState, FrameData, GeneratedManual } from './types';
+import ApiKeyInput from './components/ApiKeyInput';
 import UploadArea from './components/UploadArea';
 import ProcessingStatus from './components/ProcessingStatus';
 import ManualEditor from './components/ManualEditor';
 import { extractFramesFromVideo, extractAudioFromVideo } from './services/videoUtils';
-import { generateManualFromFrames } from './services/geminiService';
+import { fitFrames, generateManualFromFrames } from './services/geminiService';
 
 const App: React.FC = () => {
+  const [apiKey, setApiKey] = useState('');
   const [appState, setAppState] = useState<AppState>(AppState.IDLE);
   const [progress, setProgress] = useState(0);
   const [frames, setFrames] = useState<FrameData[]>([]);
@@ -16,49 +18,18 @@ const App: React.FC = () => {
   const handleFileSelect = async (file: File) => {
     try {
       setAppState(AppState.PROCESSING_VIDEO);
-      setError(null);
       setProgress(0);
 
-      // 1. Client-side frame extraction
-      // Pass a progress callback
-      const extractedFrames = await extractFramesFromVideo(file, (pct) => {
-        setProgress(pct * 0.5); // Frame extraction is 50% of total progress
-      });
-      
-      console.log(`Extracted ${extractedFrames.length} frames`);
+      const extractedFrames = fitFrames(await extractFramesFromVideo(file, (pct) => setProgress(pct * 0.5)));
       setFrames(extractedFrames);
-      
-      if (extractedFrames.length === 0) {
-        throw new Error("動画からフレームを抽出できませんでした。");
-      }
+      const audioBase64 = await extractAudioFromVideo(file);
 
-      // 2. Extract audio from video (optional, continues even if fails)
-      let audioBase64: string | null = null;
-      try {
-        console.log('Extracting audio from video...');
-        audioBase64 = await extractAudioFromVideo(file);
-        if (audioBase64) {
-          console.log('Audio extracted successfully');
-        } else {
-          console.log('No audio track found or extraction failed (continuing without audio)');
-        }
-      } catch (error) {
-        console.warn('Audio extraction failed, continuing without audio:', error);
-        audioBase64 = null;
-      }
-
-      // 3. Send to Gemini with frames and audio
       setAppState(AppState.ANALYZING_AI);
-      setProgress(50); // Start AI phase at 50%
-      
-      const generatedDoc = await generateManualFromFrames(extractedFrames, audioBase64);
-      
-      setManual(generatedDoc);
+      setManual(await generateManualFromFrames(apiKey.trim(), extractedFrames, audioBase64));
       setAppState(AppState.EDITOR);
-
-    } catch (err: any) {
+    } catch (err) {
       console.error(err);
-      setError(err.message || "予期せぬエラーが発生しました。");
+      setError(err instanceof Error ? err.message : "予期せぬエラーが発生しました。");
       setAppState(AppState.ERROR);
     }
   };
@@ -73,13 +44,9 @@ const App: React.FC = () => {
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-slate-50 via-white to-indigo-50/30 flex flex-col font-sans text-slate-900">
-      
-      {/* Main Content */}
       <main className={`flex-1 flex flex-col ${appState === AppState.EDITOR ? 'p-0' : 'p-8 md:p-12'}`}>
-        
-        {/* State: IDLE */}
         {appState === AppState.IDLE && (
-          <div className="flex-1 flex flex-col items-center justify-center max-w-5xl mx-auto w-full animate-fade-in">
+          <div className="flex-1 flex flex-col items-center justify-center max-w-5xl mx-auto w-full">
              <div className="text-center mb-16 space-y-6">
                 <h2 className="text-5xl md:text-6xl lg:text-7xl font-extrabold mb-8 tracking-tight leading-tight">
                     <span className="text-transparent bg-clip-text bg-gradient-to-r from-indigo-600 via-purple-600 to-violet-600">
@@ -91,20 +58,19 @@ const App: React.FC = () => {
                 </p>
              </div>
              
-             <div className="w-full max-w-3xl">
-               <UploadArea onFileSelect={handleFileSelect} />
+             <div className="w-full max-w-3xl space-y-6">
+               <ApiKeyInput value={apiKey} onChange={setApiKey} />
+               <UploadArea onFileSelect={handleFileSelect} disabled={!apiKey.trim()} />
              </div>
           </div>
         )}
 
-        {/* State: PROCESSING or ANALYZING */}
         {(appState === AppState.PROCESSING_VIDEO || appState === AppState.ANALYZING_AI) && (
           <div className="flex-1 flex flex-col items-center justify-center">
             <ProcessingStatus state={appState} progress={progress} />
           </div>
         )}
 
-        {/* State: ERROR */}
         {appState === AppState.ERROR && (
            <div className="flex-1 flex flex-col items-center justify-center">
                <div className="bg-red-50 border border-red-200 rounded-xl p-8 text-center max-w-md">
@@ -125,7 +91,6 @@ const App: React.FC = () => {
            </div>
         )}
 
-        {/* State: EDITOR */}
         {appState === AppState.EDITOR && manual && (
            <ManualEditor 
               manual={manual} 
