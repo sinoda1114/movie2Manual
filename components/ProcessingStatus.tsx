@@ -9,7 +9,6 @@ interface ProcessingStatusProps {
 const ProcessingStatus: React.FC<ProcessingStatusProps> = ({ state, progress }) => {
   const [dots, setDots] = useState('');
 
-  // Animated dots for lively text
   useEffect(() => {
     const interval = setInterval(() => {
       setDots(prev => prev.length >= 3 ? '' : prev + '.');
@@ -45,11 +44,10 @@ const ProcessingStatus: React.FC<ProcessingStatusProps> = ({ state, progress }) 
         {getSubText()}
       </p>
 
-      {/* Progress Bar */}
       <div className="w-full bg-slate-100 rounded-full h-2.5 mt-6 overflow-hidden">
         <div 
           className="bg-indigo-600 h-2.5 rounded-full transition-all duration-300 ease-out" 
-          style={{ width: `${state === AppState.ANALYZING_AI ? Math.max(progress, 80) : progress}%` }} // Fake progress for AI step if needed
+          style={{ width: `${state === AppState.ANALYZING_AI ? Math.max(progress, 80) : progress}%` }}
         ></div>
       </div>
     </div>

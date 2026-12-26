@@ -1,58 +1,40 @@
 import { Document, Packer, Paragraph, TextRun, ImageRun, HeadingLevel, AlignmentType } from "docx";
-import saveAs from "file-saver";
+import { saveAs } from "file-saver";
 import { GeneratedManual, FrameData } from '../types';
 
-/**
- * Converts a base64 string to a Uint8Array for docx generation
- */
-const base64ToUint8Array = (base64: string): Uint8Array => {
-  try {
-    const binaryString = window.atob(base64.split(',')[1]);
-    const len = binaryString.length;
-    const bytes = new Uint8Array(len);
-    for (let i = 0; i < len; i++) {
-      bytes[i] = binaryString.charCodeAt(i);
-    }
-    return bytes;
-  } catch (e) {
-    console.error("Error converting base64 to Uint8Array", e);
-    return new Uint8Array(0);
-  }
+// A4 の本文に収まる大きさ (px)
+const MAX_IMAGE_WIDTH = 500;
+const MAX_IMAGE_HEIGHT = 600;
+
+export const fitImage = ({ width, height }: { width: number; height: number }) => {
+  const scale = Math.min(MAX_IMAGE_WIDTH / width, MAX_IMAGE_HEIGHT / height);
+  return { width: Math.round(width * scale), height: Math.round(height * scale) };
 };
 
-/**
- * Generates and downloads a .docx file from the manual data
- */
-export const exportToWord = async (manual: GeneratedManual, frames: FrameData[]) => {
-  const children: any[] = [];
+export const toFileName = (title: string) =>
+  `${title.trim().replace(/[\s\\/:*?"<>|]+/g, '_') || 'manual'}_manual.docx`;
 
-  // 1. Title
-  children.push(
+const toTextRuns = (text: string) =>
+  text.split('\n').map((line, i) => new TextRun({ text: line, break: i === 0 ? 0 : 1 }));
+
+const toBytes = (dataUrl: string) =>
+  Uint8Array.from(atob(dataUrl.split(',')[1]), (char) => char.charCodeAt(0));
+
+export const createManualDocument = (manual: GeneratedManual, frames: FrameData[]) => {
+  const children = [
     new Paragraph({
       text: manual.title,
       heading: HeadingLevel.TITLE,
       alignment: AlignmentType.CENTER,
       spacing: { after: 300 },
-    })
-  );
-
-  // 2. Overview
-  children.push(
+    }),
     new Paragraph({
-      children: [
-        new TextRun({
-          text: "概要: ",
-          bold: true,
-        }),
-        new TextRun(manual.overview),
-      ],
+      children: [new TextRun({ text: "概要: ", bold: true }), ...toTextRuns(manual.overview)],
       spacing: { after: 400 },
-    })
-  );
+    }),
+  ];
 
-  // 3. Steps
   manual.steps.forEach((step, index) => {
-    // Step Title
     children.push(
       new Paragraph({
         text: `手順 ${index + 1}: ${step.title}`,
@@ -61,48 +43,24 @@ export const exportToWord = async (manual: GeneratedManual, frames: FrameData[])
       })
     );
 
-    // Image
     const frame = frames[step.frameIndex];
-    if (frame && frame.dataUrl) {
-      const imageBuffer = base64ToUint8Array(frame.dataUrl);
-      if (imageBuffer.length > 0) {
-        children.push(
-          new Paragraph({
-            children: [
-              new ImageRun({
-                data: imageBuffer,
-                transformation: {
-                  width: 500, // max width roughly fit for A4
-                  height: 281, // maintain ~16:9 ratio (500 * 9 / 16)
-                },
-              }),
-            ],
-            spacing: { after: 100 },
-          })
-        );
-      }
+    if (frame) {
+      children.push(
+        new Paragraph({
+          children: [
+            new ImageRun({ type: 'jpg', data: toBytes(frame.dataUrl), transformation: fitImage(frame) }),
+          ],
+          spacing: { after: 100 },
+        })
+      );
     }
 
-    // Description
-    children.push(
-      new Paragraph({
-        text: step.description,
-        spacing: { after: 300 },
-      })
-    );
+    children.push(new Paragraph({ children: toTextRuns(step.description), spacing: { after: 300 } }));
   });
 
-  // Create Document
-  const doc = new Document({
-    sections: [
-      {
-        properties: {},
-        children: children,
-      },
-    ],
-  });
+  return new Document({ sections: [{ children }] });
+};
 
-  // Generate and Download
-  const blob = await Packer.toBlob(doc);
-  saveAs(blob, `${manual.title.replace(/\s+/g, '_')}_manual.docx`);
+export const exportToWord = async (manual: GeneratedManual, frames: FrameData[]) => {
+  saveAs(await Packer.toBlob(createManualDocument(manual, frames)), toFileName(manual.title));
 };

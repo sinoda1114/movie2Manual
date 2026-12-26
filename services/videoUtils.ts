@@ -1,220 +1,114 @@
 import { FrameData } from '../types';
+import { AUDIO_SAMPLE_RATE, encodeWav } from './wav';
 
-// Extract one frame every N seconds
-const SAMPLE_INTERVAL_SECONDS = 2.5; 
-// Max resolution for frames to save tokens and bandwidth (Gemini vision handles 720p/1080p well, but 512px height is often enough for UI buttons)
-const MAX_HEIGHT = 720; 
+const SAMPLE_INTERVAL_SECONDS = 2.5;
+// 長い動画では間隔を広げ、Gemini のインライン送信の上限 (100MB) に収める
+const MAX_FRAMES = 240;
+const MAX_HEIGHT = 720;
 const JPEG_QUALITY = 0.6;
+// decodeAudioData はファイル全体をメモリに載せるため、大きすぎる動画では音声を使わない
+const MAX_AUDIO_SOURCE_BYTES = 500 * 1024 * 1024;
 
-/**
- * Extracts audio from a video file and converts it to base64-encoded audio format.
- * Uses MediaRecorder API to capture audio from video playback.
- * Returns null if audio extraction fails or video has no audio track.
- */
-export const extractAudioFromVideo = async (videoFile: File): Promise<string | null> => {
-  return new Promise((resolve) => {
-    const video = document.createElement('video');
-    const url = URL.createObjectURL(videoFile);
-
-    video.src = url;
-    video.muted = false;
-    video.playsInline = true;
-    video.crossOrigin = 'anonymous';
-
-    video.onloadedmetadata = async () => {
-      try {
-        const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
-        const source = audioContext.createMediaElementSource(video);
-        const destination = audioContext.createMediaStreamDestination();
-        source.connect(destination);
-        source.connect(audioContext.destination);
-
-        // Check available MIME types for MediaRecorder
-        const mimeTypes = [
-          'audio/webm;codecs=opus',
-          'audio/webm',
-          'audio/ogg;codecs=opus',
-          'audio/mp4',
-        ];
-        
-        let selectedMimeType = '';
-        for (const mimeType of mimeTypes) {
-          if (MediaRecorder.isTypeSupported(mimeType)) {
-            selectedMimeType = mimeType;
-            break;
-          }
-        }
-
-        if (!selectedMimeType) {
-          URL.revokeObjectURL(url);
-          resolve(null); // No supported audio format
-          return;
-        }
-
-        const mediaRecorder = new MediaRecorder(destination.stream, {
-          mimeType: selectedMimeType
-        });
-
-        const audioChunks: Blob[] = [];
-
-        mediaRecorder.ondataavailable = (event) => {
-          if (event.data && event.data.size > 0) {
-            audioChunks.push(event.data);
-          }
-        };
-
-        mediaRecorder.onstop = async () => {
-          try {
-            const audioBlob = new Blob(audioChunks, { type: selectedMimeType });
-            
-            // Convert to base64
-            const reader = new FileReader();
-            reader.onloadend = () => {
-              const base64Audio = reader.result as string;
-              URL.revokeObjectURL(url);
-              audioContext.close();
-              // Return base64 without data URI prefix, and include mime type info
-              const base64Data = base64Audio.split(',')[1];
-              resolve(base64Data);
-            };
-            reader.onerror = () => {
-              URL.revokeObjectURL(url);
-              audioContext.close();
-              resolve(null);
-            };
-            reader.readAsDataURL(audioBlob);
-          } catch (error) {
-            URL.revokeObjectURL(url);
-            resolve(null);
-          }
-        };
-
-        mediaRecorder.onerror = () => {
-          URL.revokeObjectURL(url);
-          resolve(null);
-        };
-
-        // Start recording
-        mediaRecorder.start();
-        
-        // Play video to capture audio (silently)
-        video.volume = 0; // Silent playback
-        video.play().then(() => {
-          video.onended = () => {
-            setTimeout(() => {
-              mediaRecorder.stop();
-            }, 100); // Small delay to ensure last chunk is captured
-          };
-        }).catch(() => {
-          // If play fails, stop recording and return null
-          mediaRecorder.stop();
-        });
-
-        // Safety timeout
-        setTimeout(() => {
-          if (mediaRecorder.state !== 'inactive') {
-            mediaRecorder.stop();
-          }
-        }, (video.duration + 5) * 1000); // Video duration + 5 seconds buffer
-
-      } catch (error) {
-        URL.revokeObjectURL(url);
-        resolve(null); // Return null if extraction fails
-      }
-    };
-
-    video.onerror = () => {
-      URL.revokeObjectURL(url);
-      resolve(null);
-    };
-
-    video.load();
-  });
+export const getSampleTimes = (duration: number): number[] => {
+  const interval = Math.max(SAMPLE_INTERVAL_SECONDS, duration / (MAX_FRAMES - 1));
+  const count = Math.min(MAX_FRAMES, Math.floor(duration / interval) + 1);
+  return Array.from({ length: count }, (_, i) => Math.min(duration, i * interval));
 };
 
+const readAsBase64 = (blob: Blob): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve((reader.result as string).split(',')[1]);
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(blob);
+  });
 
 /**
- * Extracts frames from a video file completely client-side.
- * This avoids uploading heavy video files to a server, relying instead on sending
- * a sequence of images to the multimodal LLM.
+ * 動画の音声を WAV の base64 にする。音声トラックがない場合や読み取れない場合は null。
+ */
+export const extractAudioFromVideo = async (videoFile: File): Promise<string | null> => {
+  if (videoFile.size > MAX_AUDIO_SOURCE_BYTES) return null;
+  try {
+    const context = new OfflineAudioContext(1, 1, AUDIO_SAMPLE_RATE);
+    const audio = await context.decodeAudioData(await videoFile.arrayBuffer());
+    const channels = Array.from({ length: audio.numberOfChannels }, (_, i) => audio.getChannelData(i));
+    return await readAsBase64(encodeWav(channels));
+  } catch (error) {
+    console.warn('音声を取り出せないため、映像だけで続けます:', error);
+    return null;
+  }
+};
+
+const waitForVideo = (video: HTMLVideoElement, event: 'loadedmetadata' | 'seeked', start: () => void): Promise<void> =>
+  new Promise((resolve, reject) => {
+    const cleanUp = () => {
+      video.removeEventListener(event, onDone);
+      video.removeEventListener('error', onError);
+    };
+    const onDone = () => {
+      cleanUp();
+      resolve();
+    };
+    const onError = () => {
+      cleanUp();
+      reject(new Error('動画を読み込めませんでした。対応していない形式か、ファイルが壊れている可能性があります。'));
+    };
+    video.addEventListener(event, onDone);
+    video.addEventListener('error', onError);
+    start();
+  });
+
+const seek = (video: HTMLVideoElement, time: number) =>
+  waitForVideo(video, 'seeked', () => {
+    video.currentTime = time;
+  });
+
+/**
+ * 動画から一定間隔で静止画を切り出す。処理はすべてブラウザ内で行う。
  */
 export const extractFramesFromVideo = async (
   videoFile: File,
   onProgress: (percent: number) => void
 ): Promise<FrameData[]> => {
-  return new Promise((resolve, reject) => {
-    const video = document.createElement('video');
-    const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d');
-    const frames: FrameData[] = [];
-    const url = URL.createObjectURL(videoFile);
+  const video = document.createElement('video');
+  const canvas = document.createElement('canvas');
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvasコンテキストを作成できませんでした');
 
-    if (!ctx) {
-      reject(new Error('Canvasコンテキストを作成できませんでした'));
-      return;
-    }
-
-    video.src = url;
+  const url = URL.createObjectURL(videoFile);
+  try {
     video.muted = true;
     video.playsInline = true;
-    video.crossOrigin = 'anonymous';
+    video.preload = 'auto';
+    await waitForVideo(video, 'loadedmetadata', () => {
+      video.src = url;
+    });
 
-    // Helper to snap a photo
-    const captureFrame = (time: number, index: number) => {
-      // maintain aspect ratio
-      const scale = Math.min(1, MAX_HEIGHT / video.videoHeight);
-      canvas.width = video.videoWidth * scale;
-      canvas.height = video.videoHeight * scale;
-      
+    // ブラウザで録画した WebM には長さの情報がなく duration が Infinity になる。
+    // 末尾より先へシークすると、ブラウザが実際の長さを求める
+    if (!Number.isFinite(video.duration)) await seek(video, Number.MAX_SAFE_INTEGER);
+    if (!Number.isFinite(video.duration)) throw new Error('動画の長さを読み取れませんでした。');
+    if (!video.videoWidth || !video.videoHeight) throw new Error('映像が含まれていないファイルです。');
+
+    const scale = Math.min(1, MAX_HEIGHT / video.videoHeight);
+    canvas.width = Math.round(video.videoWidth * scale);
+    canvas.height = Math.round(video.videoHeight * scale);
+
+    const frames: FrameData[] = [];
+    const times = getSampleTimes(video.duration);
+    for (const [index, time] of times.entries()) {
+      await seek(video, time);
       ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-      return canvas.toDataURL('image/jpeg', JPEG_QUALITY);
-    };
-
-    video.onloadedmetadata = async () => {
-      const duration = video.duration;
-      let currentTime = 0;
-      let frameIndex = 0;
-
-      // We will seek through the video
-      const processNextFrame = () => {
-        if (currentTime > duration) {
-          // Done
-          URL.revokeObjectURL(url);
-          resolve(frames);
-          return;
-        }
-
-        // Update progress
-        const percent = Math.min(100, Math.round((currentTime / duration) * 100));
-        onProgress(percent);
-
-        video.currentTime = currentTime;
-      };
-
-      video.onseeked = () => {
-        const dataUrl = captureFrame(currentTime, frameIndex);
-        // Only keep frames that might be useful? 
-        // For now, we keep all sampled frames to let AI decide context.
-        frames.push({
-          time: currentTime,
-          dataUrl,
-          index: frameIndex
-        });
-
-        currentTime += SAMPLE_INTERVAL_SECONDS;
-        frameIndex++;
-        processNextFrame();
-      };
-
-      video.onerror = (e) => {
-        URL.revokeObjectURL(url);
-        reject(new Error('動画ファイルの処理中にエラーが発生しました'));
-      };
-
-      // Start the loop
-      processNextFrame();
-    };
-
-    video.load();
-  });
+      frames.push({
+        dataUrl: canvas.toDataURL('image/jpeg', JPEG_QUALITY),
+        width: canvas.width,
+        height: canvas.height,
+      });
+      onProgress(Math.round(((index + 1) / times.length) * 100));
+    }
+    return frames;
+  } finally {
+    video.removeAttribute('src');
+    URL.revokeObjectURL(url);
+  }
 };
