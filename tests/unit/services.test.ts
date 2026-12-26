@@ -1,7 +1,7 @@
 import { Packer } from 'docx';
 import { describe, expect, it } from 'vitest';
 import { createManualDocument, fitImage, toFileName } from '../../services/exportService';
-import { describeApiError, fitAudio, parseManual } from '../../services/geminiService';
+import { describeApiError, fitAudio, fitFrames, parseManual } from '../../services/geminiService';
 import { getSampleTimes } from '../../services/videoUtils';
 import { encodeWav } from '../../services/wav';
 
@@ -59,6 +59,12 @@ it('送信の上限を超えるときは音声を外す', () => {
   const frame = { dataUrl: 'x'.repeat(1000), width: 1, height: 1 };
   expect(fitAudio([frame], 'audio')).toBe('audio');
   expect(fitAudio([frame], 'x'.repeat(95_000_000))).toBeNull();
+});
+
+it('静止画だけで上限を超えるときは、全体から均等に間引く', () => {
+  const frames = Array.from({ length: 5 }, (_, i) => ({ dataUrl: `${i}`.repeat(10), width: 1, height: 1 }));
+  expect(fitFrames(frames, 50)).toBe(frames);
+  expect(fitFrames(frames, 30)).toEqual([frames[0], frames[2], frames[4]]);
 });
 
 it('複数チャンネルを平均した 16kHz モノラルの WAV を作る', async () => {

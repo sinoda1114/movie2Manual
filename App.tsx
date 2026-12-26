@@ -5,7 +5,7 @@ import UploadArea from './components/UploadArea';
 import ProcessingStatus from './components/ProcessingStatus';
 import ManualEditor from './components/ManualEditor';
 import { extractFramesFromVideo, extractAudioFromVideo } from './services/videoUtils';
-import { generateManualFromFrames } from './services/geminiService';
+import { fitFrames, generateManualFromFrames } from './services/geminiService';
 
 const App: React.FC = () => {
   const [apiKey, setApiKey] = useState('');
@@ -20,7 +20,7 @@ const App: React.FC = () => {
       setAppState(AppState.PROCESSING_VIDEO);
       setProgress(0);
 
-      const extractedFrames = await extractFramesFromVideo(file, (pct) => setProgress(pct * 0.5));
+      const extractedFrames = fitFrames(await extractFramesFromVideo(file, (pct) => setProgress(pct * 0.5)));
       setFrames(extractedFrames);
       const audioBase64 = await extractAudioFromVideo(file);
 

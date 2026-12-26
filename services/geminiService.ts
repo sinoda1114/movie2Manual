@@ -44,11 +44,17 @@ export const describeApiError = (error: unknown): string => {
   return 'Gemini APIに接続できませんでした。通信環境を確認してください。';
 };
 
+const countChars = (frames: FrameData[]) => frames.reduce((sum, frame) => sum + frame.dataUrl.length, 0);
+
+/** 上限に収まるまで1枚おきに間引く。手順の frameIndex は間引いた後の配列を指す */
+export const fitFrames = (frames: FrameData[], maxChars = MAX_INLINE_CHARS): FrameData[] =>
+  countChars(frames) <= maxChars || frames.length <= 1
+    ? frames
+    : fitFrames(frames.filter((_, i) => i % 2 === 0), maxChars);
+
 /** 上限を超えるときは、映像を優先して音声を外す */
-export const fitAudio = (frames: FrameData[], audioBase64: string | null): string | null => {
-  const imageChars = frames.reduce((sum, frame) => sum + frame.dataUrl.length, 0);
-  return audioBase64 && imageChars + audioBase64.length <= MAX_INLINE_CHARS ? audioBase64 : null;
-};
+export const fitAudio = (frames: FrameData[], audioBase64: string | null): string | null =>
+  audioBase64 && countChars(frames) + audioBase64.length <= MAX_INLINE_CHARS ? audioBase64 : null;
 
 export const generateManualFromFrames = async (
   apiKey: string,
