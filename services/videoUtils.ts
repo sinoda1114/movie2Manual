@@ -75,7 +75,9 @@ export const extractFramesFromVideo = async (
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('Canvasコンテキストを作成できませんでした');
 
-  const url = URL.createObjectURL(videoFile);
+  // 中身が動画でないファイルも動画としてだけ扱うよう、種類を指定し直す
+  const type = videoFile.type.startsWith('video/') ? videoFile.type : 'video/mp4';
+  const url = URL.createObjectURL(new Blob([videoFile], { type }));
   try {
     video.muted = true;
     video.playsInline = true;
